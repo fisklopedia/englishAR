@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kartu Marker — AR Bahasa Inggris</title>
+  <style>
+    :root {
+      --biru: #283593;
+      --tinta: #1b1b1b;
+      --abu: #5f6368;
+      --garis: #cfd8dc;
+      --latar: #eceff1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+      color: var(--tinta);
+      background: var(--latar);
+      line-height: 1.4;
+    }
+    header { padding: 14px 16px 6px; }
+    header h1 { margin: 0; font-size: clamp(1.15rem, 4.5vw, 1.6rem); color: var(--biru); }
+    header p { margin: 4px 0 0; font-size: 0.9rem; color: var(--abu); }
+
+    .alat {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: flex-end;
+      padding: 10px 16px;
+      background: #fff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+    }
+    .alat label { flex: 1 1 280px; font-size: 0.85rem; font-weight: 600; }
+    .alat input {
+      display: block;
+      width: 100%;
+      min-height: 40px;
+      margin-top: 4px;
+      padding: 0 10px;
+      border: 1px solid var(--garis);
+      border-radius: 8px;
+      font: inherit;
+      font-size: 1rem;
+      color: var(--tinta);
+    }
+    .tombol {
+      min-height: 40px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 20px;
+      background: var(--biru);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tombol.sekunder { background: #e8eaf6; color: var(--biru); }
+    #pesan { flex-basis: 100%; margin: 0; font-size: 0.9rem; color: var(--abu); }
+    #pesan.salah { color: #b3261e; }
+
+    #halaman { display: grid; gap: 16px; padding: 16px; }
+    .lembar {
+      width: 100%;
+      max-width: 210mm;
+      margin: 0 auto;
+      padding: 8mm;
+      background: #fff;
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.2);
+    }
+    .lembar-judul {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 4px 12px;
+      margin-bottom: 4mm;
+      font-size: 0.75rem;
+      color: var(--abu);
+    }
+    .kisi { display: grid; grid-template-columns: 1fr; gap: 4mm; }
+    .kartu {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4mm;
+      padding: 4mm;
+      border: 1px solid var(--garis);
+      border-radius: 2mm;
+      background: #fff;
+      text-align: center;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .kartu svg { display: block; width: clamp(130px, 62vw, 60mm); height: auto; }
+    .kartu .arti { font-size: clamp(1.2rem, 6vw, 1.4rem); font-weight: 700; line-height: 1.15; overflow-wrap: anywhere; }
+    .kartu .nomor { font-size: 0.75rem; color: var(--abu); }
+
+    @media (min-width: 640px) {
+      .kisi { grid-template-columns: 1fr 1fr; }
+    }
+
+    @media print {
+      @page { size: A4 portrait; margin: 10mm; }
+      body { background: #fff; }
+      header, .alat { display: none; }
+      #halaman { display: block; padding: 0; }
+      .lembar {
+        max-width: none;
+        margin: 0;
+        padding: 0;
+        box-shadow: none;
+        break-after: page;
+        page-break-after: always;
+      }
+      .lembar:last-child { break-after: auto; page-break-after: auto; }
+      .kisi { grid-template-columns: 1fr 1fr; gap: 4mm; }
+      .kartu { padding: 3mm; gap: 3mm; break-inside: avoid; page-break-inside: avoid; }
+      .kartu svg { width: 60mm; height: 60mm; }
+      .kartu .arti { font-size: 16pt; }
+      .kartu .nomor { font-size: 8pt; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kartu Marker — AR Bahasa Inggris</h1>
+    <p>Cetak halaman ini ukuran A4, skala 100% (jangan pilih "Sesuaikan ke halaman"). Enam kartu per halaman.</p>
+  </header>
+
+  <div class="alat">
+    <label for="gas-url">URL Web App Apps Script (boleh dikosongkan untuk memakai data contoh)
+      <input id="gas-url" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/XXXX/exec" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="tombol" id="tombol-muat" type="button">Muat dari Spreadsheet</button>
+    <button class="tombol sekunder" id="tombol-contoh" type="button">Pakai data contoh</button>
+    <button class="tombol sekunder" id="tombol-cetak" type="button">Cetak / Simpan PDF</button>
+    <p id="pesan"></p>
+  </div>
+
+  <main id="halaman"></main>
+
+  <script>
+  (function () {
+    'use strict';
+
+    /* ======================================================================
+       1. PENGATURAN
+       ====================================================================== */
+
+    const PENGATURAN = {
+      // URL Web App Apps Script (berakhiran /exec). Boleh dikosongkan: guru masih
+      // bisa menempel URL lewat kotak di atas, atau memakai data contoh.
+      GAS_URL: ''
+    };
+
+    // Harus sama dengan nilai matrixCodeType di index.html.
+    // '3x3_PARITY65' = marker barcode 3x3, nomor 0 sampai 31.
+    const JENIS_MARKER = '3x3_PARITY65';
+    const JUMLAH_MARKER = 32;
+    const PER_LEMBAR = 6;          // jumlah kartu dalam satu halaman A4 (2 kolom x 3 baris)
+    const KUNCI_SIMPAN = 'ar-bahasa-inggris.gas-url';
+
+    /* ======================================================================
+       2. POLA MARKER (barcode 3x3_PARITY65, sama dengan gambar marker resmi)
+       Sembilan karakter per marker, dibaca baris demi baris dari kiri atas:
+       '#' = kotak hitam, '.' = kotak putih. Bingkai hitam digambar otomatis.
+       ====================================================================== */
+    const POLA_MARKER = [
+      '#.....#..',  // 0
+      '##....##.',  // 1
+      '##...##..',  // 2
+      '#....###.',  // 3
+      '##..#.#..',  // 4
+      '#...#.##.',  // 5
+      '#...###..',  // 6
+      '##..####.',  // 7
+      '##.#..#..',  // 8
+      '#..#..##.',  // 9
+      '#..#.##..',  // 10
+      '##.#.###.',  // 11
+      '#..##.#..',  // 12
+      '##.##.##.',  // 13
+      '##.####..',  // 14
+      '#..#####.',  // 15
+      '###...#..',  // 16
+      '#.#...##.',  // 17
+      '#.#..##..',  // 18
+      '###..###.',  // 19
+      '#.#.#.#..',  // 20
+      '###.#.##.',  // 21
+      '###.###..',  // 22
+      '#.#.####.',  // 23
+      '#.##..#..',  // 24
+      '####..##.',  // 25
+      '####.##..',  // 26
+      '#.##.###.',  // 27
+      '#####.#..',  // 28
+      '#.###.##.',  // 29
+      '#.#####..',  // 30
+      '########.'   // 31
+    ];
+    // Batas piksel kotak-kotaknya, mengikuti gambar marker asli berukuran 944 x 944 px
+    // (bingkai hitam 236 px, tiga kotak data @157 px, bingkai hitam 236 px).
+    const BATAS = [0, 236, 393, 551, 708, 944];
+
+    /* DATA_KARTU:MULAI */
+    // Dipakai ketika URL Web App belum diisi: [nomor marker, arti kata].
+    const DATA_CONTOH = [
+      [0, 'buku'],
+      [1, 'meja'],
+      [2, 'kursi'],
+      [3, 'jam'],
+      [4, 'pensil'],
+      [5, 'bola'],
+      [6, 'gelas'],
+      [7, 'televisi'],
+      [8, 'lampu'],
+      [9, 'pintu']
+    ];
+    /* DATA_KARTU:SELESAI */
+
+    /* ======================================================================
+       3. ALAT BANTU
+       ====================================================================== */
+
+    function $(id) { return document.getElementById(id); }
+
+    function teks(nilai) { return nilai === null || nilai === undefined ? '' : String(nilai).trim(); }
+
+    function pesan(teksPesan, salah) {
+      const el = $('pesan');
+      el.textContent = teksPesan;
+      el.classList.toggle('salah', Boolean(salah));
+    }
+
+    function pesanGalat(galat) {
+      return galat && galat.message ? galat.message : String(galat);
+    }
+
+    function urlApi(dasar, param) {
+      return dasar + (dasar.indexOf('?') >= 0 ? '&' : '?') + param;
+    }
+
+    /** Menggambar satu marker barcode sebagai SVG (tajam di ukuran berapa pun). */
+    function svgMarker(nomor) {
+      const pola = POLA_MARKER[nomor];
+      let putih = '';
+      for (let baris = 0; baris < 3; baris++) {
+        for (let kolom = 0; kolom < 3; kolom++) {
+          if (pola.charAt(baris * 3 + kolom) === '#') { continue; } // kotak hitam = warna bingkai
+          putih += '<rect x="' + BATAS[1 + kolom] + '" y="' + BATAS[1 + baris] +
+            '" width="' + (BATAS[2 + kolom] - BATAS[1 + kolom]) +
+            '" height="' + (BATAS[2 + baris] - BATAS[1 + baris]) + '"/>';
+        }
+      }
+      return '<svg viewBox="0 0 944 944" role="img" aria-label="Marker nomor ' + nomor + '" shape-rendering="crispEdges">' +
+        '<rect width="944" height="944" fill="#000000"/><g fill="#ffffff">' + putih + '</g></svg>';
+    }
+
+    /* ======================================================================
+       4. MENAMPILKAN KARTU
+       ====================================================================== */
+
+    /**
+     * Menggambar kartu untuk daftar kata dari API ({marker, kata, arti, ...}).
+     * Kata tanpa nomor marker (atau nomornya di luar 0-31) dilewati.
+     */
+    function tampilkan(daftarKata, sumber) {
+      const induk = $('halaman');
+      induk.textContent = '';
+
+      const kartu = [];
+      const dilewati = [];
+      (daftarKata || []).forEach(function (kata) {
+        const nomor = Number(kata.marker);
+        if (kata.marker === null || kata.marker === undefined || kata.marker === '' ||
+            !isFinite(nomor) || nomor % 1 !== 0 || nomor < 0 || nomor >= JUMLAH_MARKER) {
+          dilewati.push(teks(kata.kata) || teks(kata.id));
+          return;
+        }
+        kartu.push({ nomor: nomor, arti: teks(kata.arti) || teks(kata.kata), kata: teks(kata.kata) });
+      });
+
+      const jumlahLembar = Math.ceil(kartu.length / PER_LEMBAR);
+      for (let nomorLembar = 0; nomorLembar < jumlahLembar; nomorLembar++) {
+        const lembar = document.createElement('section');
+        lembar.className = 'lembar';
+
+        const judul = document.createElement('div');
+        judul.className = 'lembar-judul';
+        const judulKiri = document.createElement('span');
+        judulKiri.textContent = 'AR Bahasa Inggris \u2014 Kartu Marker (' + JENIS_MARKER + ')';
+        const judulKanan = document.createElement('span');
+        judulKanan.textContent = 'Halaman ' + (nomorLembar + 1) + ' dari ' + jumlahLembar;
+        judul.appendChild(judulKiri);
+        judul.appendChild(judulKanan);
+        lembar.appendChild(judul);
+
+        const kisi = document.createElement('div');
+        kisi.className = 'kisi';
+        kartu.slice(nomorLembar * PER_LEMBAR, nomorLembar * PER_LEMBAR + PER_LEMBAR).forEach(function (k) {
+          const el = document.createElement('div');
+          el.className = 'kartu';
+
+          const gambar = document.createElement('div');
+          gambar.innerHTML = svgMarker(k.nomor); // isi dari tabel pola di atas, bukan dari Spreadsheet
+
+          const arti = document.createElement('div');
+          arti.className = 'arti';
+          arti.textContent = k.arti;
+
+          const nomor = document.createElement('div');
+          nomor.className = 'nomor';
+          nomor.textContent = 'Marker ' + k.nomor;
+
+          el.appendChild(gambar);
+          el.appendChild(arti);
+          el.appendChild(nomor);
+          kisi.appendChild(el);
+        });
+        lembar.appendChild(kisi);
+        induk.appendChild(lembar);
+      }
+
+      let info = 'Sumber: ' + sumber + '. ' + kartu.length + ' kartu dalam ' + jumlahLembar + ' halaman.';
+      if (dilewati.length > 0) {
+        info += ' Dilewati karena kolom marker kosong atau bukan angka 0-' + (JUMLAH_MARKER - 1) + ': ' + dilewati.join(', ') + '.';
+      }
+      pesan(info, false);
+    }
+
+    function pakaiContoh() {
+      localStorage.removeItem(KUNCI_SIMPAN);
+      $('gas-url').value = '';
+      tampilkan(DATA_CONTOH.map(function (b) {
+        return { marker: b[0], arti: b[1] };
+      }), 'data contoh (materi Things in the Classroom, Kelas 7)');
+    }
+
+    /* ======================================================================
+       5. MENGAMBIL DAFTAR KATA DARI GOOGLE APPS SCRIPT
+       ====================================================================== */
+
+    function muatDariGas(alamat) {
+      const url = teks(alamat);
+      if (!url) {
+        pesan('URL Web App masih kosong. Tempel URL berakhiran /exec, atau pakai data contoh.', true);
+        return;
+      }
+      if (url.indexOf('/exec') === -1) {
+        pesan('URL harus diakhiri /exec (hasil Deploy > Aplikasi web), bukan /dev atau URL editor.', true);
+        return;
+      }
+      pesan('Memuat daftar kata dari Google Sheets\u2026', false);
+      fetch(urlApi(url, 'action=data'), { cache: 'no-store' })
+        .then(function (respon) {
+          if (!respon.ok) { throw new Error('HTTP ' + respon.status); }
+          return respon.json();
+        })
+        .then(function (hasil) {
+          if (!hasil || hasil.ok !== true || !Array.isArray(hasil.kata)) {
+            throw new Error(hasil && hasil.error ? hasil.error : 'Balasan API tidak dikenal.');
+          }
+          localStorage.setItem(KUNCI_SIMPAN, url);
+          tampilkan(hasil.kata, 'Google Sheets lewat Apps Script (' + hasil.diperbarui + ')');
+        })
+        .catch(function (galat) {
+          pesan('Gagal memuat dari Apps Script (' + pesanGalat(galat) + '). Menampilkan data contoh.', true);
+          tampilkan(DATA_CONTOH.map(function (b) {
+            return { marker: b[0], arti: b[1] };
+          }), 'data contoh');
+        });
+    }
+
+    /* ======================================================================
+       6. MULAI
+       ====================================================================== */
+
+    $('tombol-muat').addEventListener('click', function () { muatDariGas($('gas-url').value); });
+    $('tombol-contoh').addEventListener('click', pakaiContoh);
+    $('tombol-cetak').addEventListener('click', function () { window.print(); });
+    $('gas-url').addEventListener('keydown', function (kejadian) {
+      if (kejadian.key === 'Enter') { muatDariGas($('gas-url').value); }
+    });
+
+    const dariAlamat = new URLSearchParams(location.search).get('gas');
+    const tersimpan = localStorage.getItem(KUNCI_SIMPAN);
+    const urlAwal = teks(dariAlamat) || teks(tersimpan) || teks(PENGATURAN.GAS_URL);
+    if (urlAwal) {
+      $('gas-url').value = urlAwal;
+      muatDariGas(urlAwal);
+    } else {
+      pakaiContoh();
+    }
+  })();
+  </script>
+</body>
+</html>

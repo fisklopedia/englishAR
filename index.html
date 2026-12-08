@@ -1,0 +1,1825 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <!-- minimum-scale=1 mencegah browser memperlebar tata letak karena kanvas AR yang lebih lebar dari layar -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover">
+  <title>AR Bahasa Inggris - Kata Benda di Sekitar Kita</title>
+  <meta name="description" content="Aplikasi Augmented Reality untuk belajar bahasa Inggris SMP: pindai kartu, lihat benda 3D, dengar pengucapan, kerjakan kuis. Data dari Google Sheets lewat Google Apps Script.">
+
+  <!-- Pustaka WebAR (versi dikunci agar perilakunya stabil) -->
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/AR-js-org/AR.js@3.4.8/aframe/build/aframe-ar.js"></script>
+
+  <style>
+    :root {
+      --biru: #283593;
+      --biru-tua: #1a237e;
+      --biru-muda: #e8eaf6;
+      --teks: #1b1b1b;
+      --abu: #5f6368;
+      --hijau: #1e8e3e;
+      --merah: #d93025;
+    }
+    * { box-sizing: border-box; }
+    /* Warna latar dipasang hanya di <html>, bukan di <body>. AR.js meletakkan video kamera
+       paling belakang (z-index: -2). Warna latar <body> akan digambar di atas video itu,
+       sehingga kamera tidak terlihat. */
+    html {
+      height: 100%;
+      background: #263238; /* terlihat saat kamera belum aktif */
+    }
+    body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      color: var(--teks);
+      background: transparent;
+    }
+    [hidden] { display: none !important; }
+    button { font: inherit; cursor: pointer; }
+    input { font: inherit; }
+
+    /* Kanvas AR transparan supaya video kamera terlihat di belakangnya */
+    .a-canvas { background: transparent !important; }
+    /* Popup error bawaan AR.js disembunyikan; aplikasi menampilkan pesannya sendiri */
+    #error-popup { display: none !important; }
+
+    .ui { position: fixed; z-index: 20; }
+
+    /* ---------- Layar pemuat ---------- */
+    #pemuat {
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      text-align: center;
+      color: #fff;
+      background: #263238;
+    }
+    #pemuat h1 { font-size: clamp(1.3rem, 5vw, 1.8rem); margin: 0; }
+    #pemuat p { margin: 0; max-width: 30em; line-height: 1.5; }
+    .putar {
+      width: 42px;
+      height: 42px;
+      border: 4px solid rgba(255, 255, 255, 0.25);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: putar 1s linear infinite;
+    }
+    @keyframes putar { to { transform: rotate(360deg); } }
+
+    /* ---------- Bar atas & bawah ---------- */
+    .bar-atas {
+      top: 0; left: 0; right: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: calc(8px + env(safe-area-inset-top)) 12px 14px;
+      color: #fff;
+      background: linear-gradient(rgba(0, 0, 0, 0.6), rgba(0, 0, 0, 0));
+      pointer-events: none;
+    }
+    .bar-atas strong { font-size: clamp(1rem, 3.6vw, 1.2rem); letter-spacing: 0.02em; }
+    .chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      white-space: nowrap;
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--teks);
+    }
+    .chip.hijau { background: #ceead6; color: var(--hijau); }
+    .chip.amber { background: #feefc3; color: #7a4c00; }
+
+    #peringatan {
+      top: calc(56px + env(safe-area-inset-top)); left: 12px; right: 12px;
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #feefc3;
+      color: #4a3500;
+      font-size: 0.9rem;
+      line-height: 1.45;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+    #peringatan p { margin: 0; flex: 1; }
+    #peringatan .bulat { width: 36px; height: 36px; font-size: 1rem; }
+
+    #petunjuk {
+      top: 38%; left: 50%;
+      transform: translate(-50%, -50%);
+      padding: 10px 16px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.65);
+      color: #fff;
+      font-size: clamp(0.95rem, 3.4vw, 1.1rem);
+      text-align: center;
+      max-width: 88vw;
+      pointer-events: none;
+    }
+
+    .bar-bawah {
+      bottom: 0; left: 0; right: 0;
+      display: flex;
+      justify-content: center;
+      gap: 10px;
+      padding: 12px 12px calc(12px + env(safe-area-inset-bottom));
+      background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.55));
+    }
+    .tombol-utama {
+      min-height: 48px;
+      padding: 0 22px;
+      border: 0;
+      border-radius: 24px;
+      background: var(--biru);
+      color: #fff;
+      font-weight: 600;
+      font-size: clamp(0.95rem, 3.4vw, 1.05rem);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+    }
+    .tombol-utama:active { background: var(--biru-tua); }
+
+    /* ---------- Alat kamera (pola dari kode kamera di aplikasi lain) ---------- */
+    #alat-kamera {
+      position: fixed;
+      bottom: calc(76px + env(safe-area-inset-bottom));
+      left: 12px;
+      right: 12px;
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      z-index: 14;
+    }
+    .tombol-alat {
+      min-height: 38px;
+      padding: 0 14px;
+      border: 0;
+      border-radius: 19px;
+      background: rgba(255, 255, 255, 0.92);
+      color: var(--teks);
+      font-weight: 600;
+      font-size: 0.85rem;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    }
+    .tombol-alat.nyala { background: #ca8a04; color: #fff; }
+    #zoom-baris {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      height: 38px;
+      padding: 0 14px;
+      border-radius: 19px;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+    }
+    #zoom-jarak { width: 110px; accent-color: var(--biru); cursor: pointer; }
+    #zoom-nilai { font-size: 0.8rem; color: var(--abu); min-width: 34px; text-align: right; }
+
+    /* ---------- Panel galat kamera (pola dari kode kamera di aplikasi lain) ---------- */
+    #kamera-gagal {
+      inset: 0;
+      z-index: 45;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.55);
+    }
+    .kg-kotak {
+      width: min(420px, 100%);
+      max-height: 80vh;
+      overflow-y: auto;
+      padding: 18px;
+      border-radius: 16px;
+      background: #fff;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    #kg-judul { margin: 0; font-size: clamp(1.15rem, 5vw, 1.4rem); color: var(--merah); }
+    #kg-pesan { margin: 8px 0 0; color: var(--abu); font-size: 0.95rem; word-break: break-word; }
+    #kg-tips { margin: 10px 0 0; padding-left: 20px; font-size: 0.95rem; line-height: 1.55; }
+    #kg-tips li { margin: 4px 0; }
+    .kg-baris { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
+    .tombol-polos {
+      min-height: 48px;
+      padding: 0 18px;
+      border: 0;
+      border-radius: 24px;
+      background: var(--biru-muda);
+      color: var(--biru);
+      font-weight: 600;
+    }
+
+    /* ---------- Panel arti kata ---------- */
+    #panel {
+      left: 50%;
+      bottom: calc(78px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      width: min(560px, calc(100% - 16px));
+      max-height: 40vh;
+      overflow-y: auto;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.97);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    }
+    .panel-kepala { display: flex; align-items: center; gap: 10px; }
+    .panel-kepala > div { flex: 1; min-width: 0; }
+    #panel-kata { margin: 0; font-size: clamp(1.5rem, 6vw, 2rem); color: var(--biru); word-break: break-word; }
+    #panel-arti { margin: 2px 0 0; color: var(--abu); font-size: 1rem; }
+    .bulat {
+      flex: none;
+      width: 48px;
+      height: 48px;
+      border: 0;
+      border-radius: 50%;
+      background: var(--biru);
+      color: #fff;
+      font-size: 1.3rem;
+      line-height: 1;
+    }
+    .bulat.polos { background: var(--biru-muda); color: var(--biru); }
+    .bulat:disabled { opacity: 0.6; }
+    #panel-kalimat { margin: 12px 0 0; padding-left: 22px; line-height: 1.5; }
+    #panel-kalimat li { margin: 6px 0; cursor: pointer; }
+    #panel-kalimat li::marker { color: var(--biru); }
+    #panel-sumber { margin: 10px 0 0; color: var(--abu); font-size: 0.8rem; }
+
+    /* ---------- Jendela melayang (Daftar Kata & Kuis) ---------- */
+    .modal {
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.55);
+    }
+    .lembar {
+      width: min(640px, 100%);
+      max-height: 88vh;
+      max-height: 88dvh;
+      overflow-y: auto;
+      padding: 16px 16px calc(20px + env(safe-area-inset-bottom));
+      border-radius: 18px 18px 0 0;
+      background: #fff;
+    }
+    @media (min-width: 700px) {
+      .modal { align-items: center; }
+      .lembar { border-radius: 18px; }
+    }
+    .lembar-kepala { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+    .lembar-kepala h2 { margin: 0; font-size: clamp(1.2rem, 4.5vw, 1.5rem); color: var(--biru); }
+    .bantuan { margin: 8px 0 14px; color: var(--abu); font-size: 0.92rem; line-height: 1.5; }
+
+    .kata-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+    .kata-item {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      min-height: 56px;
+      padding: 8px 12px;
+      border: 1px solid #dadce0;
+      border-radius: 12px;
+      background: #fff;
+      text-align: left;
+    }
+    .kata-item b { color: var(--biru); }
+    .kata-item span { color: var(--abu); font-size: 0.85rem; }
+    .kata-item:active { background: var(--biru-muda); }
+
+    #modal-kuis label { display: block; margin: 10px 0; font-weight: 600; }
+    #modal-kuis input {
+      display: block;
+      width: 100%;
+      min-height: 46px;
+      margin-top: 4px;
+      padding: 0 12px;
+      border: 1px solid #bdc1c6;
+      border-radius: 10px;
+    }
+    #modal-kuis .utama, #modal-kuis .polos {
+      min-height: 46px;
+      margin-top: 12px;
+      padding: 0 20px;
+      border: 0;
+      border-radius: 23px;
+      font-weight: 600;
+    }
+    #modal-kuis .utama { background: var(--biru); color: #fff; }
+    #modal-kuis .utama:disabled { opacity: 0.6; }
+    #modal-kuis .polos { background: var(--biru-muda); color: var(--biru); }
+    #kuis-pertanyaan { margin: 6px 0 12px; font-size: clamp(1.1rem, 4vw, 1.3rem); line-height: 1.4; }
+    #kuis-topik { margin: 4px 0 0; color: var(--abu); font-size: 0.85rem; }
+    .opsi {
+      display: block;
+      width: 100%;
+      min-height: 48px;
+      margin: 8px 0;
+      padding: 10px 14px;
+      border: 2px solid #dadce0;
+      border-radius: 12px;
+      background: #fff;
+      text-align: left;
+      line-height: 1.35;
+    }
+    .opsi.dipilih { border-color: var(--biru); background: var(--biru-muda); }
+    .opsi.benar { border-color: var(--hijau); background: #e6f4ea; }
+    .opsi.salah { border-color: var(--merah); background: #fce8e6; }
+    .baris-tombol { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 8px; }
+    #kuis-kesalahan { margin: 10px 0 0; color: var(--merah); }
+    .skor-besar { margin: 12px 0 0; font-size: clamp(2.4rem, 12vw, 3.4rem); font-weight: 700; color: var(--biru); }
+    .skor-pesan { margin: 4px 0 0; font-size: 1.1rem; }
+    .skor-simpan { margin: 4px 0 12px; color: var(--hijau); font-weight: 600; }
+    .skor-simpan.demo { color: #7a4c00; }
+    .ulasan { margin: 10px 0; padding: 10px 12px; border: 1px solid #e0e0e0; border-radius: 12px; }
+    .ulasan p { margin: 4px 0; line-height: 1.45; }
+    .ulasan .tanda { font-weight: 700; }
+    .ulasan .tanda.benar { color: var(--hijau); }
+    .ulasan .tanda.salah { color: var(--merah); }
+
+    #toast {
+      left: 50%;
+      bottom: calc(84px + env(safe-area-inset-bottom));
+      transform: translateX(-50%);
+      max-width: calc(100% - 24px);
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: rgba(32, 33, 36, 0.92);
+      color: #fff;
+      font-size: 0.92rem;
+      line-height: 1.4;
+      text-align: center;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+
+  <!--
+    Scene AR.
+    - matrixCodeType pada arjs menentukan jenis marker barcode yang dikenali.
+      Nilainya harus sama dengan jenis marker yang dicetak lewat kartu.html.
+    - Marker untuk setiap kata dibuat lewat JavaScript setelah data dimuat.
+  -->
+  <a-scene
+    embedded
+    vr-mode-ui="enabled: false"
+    renderer="logarithmicDepthBuffer: true; precision: medium"
+    arjs="sourceType: webcam; debugUIEnabled: false; detectionMode: mono_and_matrix; matrixCodeType: 3x3_PARITY65;">
+
+    <!-- Tempat benda saat dipilih dari Daftar Kata (tanpa kartu marker) -->
+    <a-entity id="panggung" visible="false" position="0 -0.12 -2"
+      animation="property: rotation; to: 0 360 0; dur: 14000; easing: linear; loop: true"></a-entity>
+
+    <a-entity camera></a-entity>
+  </a-scene>
+
+  <!-- ===================== Antarmuka pengguna ===================== -->
+
+  <div id="pemuat" class="ui" role="status">
+    <div class="putar" aria-hidden="true"></div>
+    <h1>AR Bahasa Inggris</h1>
+    <p id="pemuat-pesan">Menyalakan kamera. Jika muncul pertanyaan, pilih <b>Izinkan</b> agar kamera bisa memindai kartu.</p>
+    <button id="pemuat-lewati" class="tombol-utama" type="button">Lanjut tanpa kamera</button>
+  </div>
+
+  <header class="ui bar-atas">
+    <strong>AR English</strong>
+    <span id="status" class="chip">Memuat data...</span>
+  </header>
+
+  <div id="peringatan" class="ui" hidden>
+    <p id="peringatan-teks"></p>
+    <button id="peringatan-tutup" class="bulat polos" type="button" aria-label="Tutup pesan">✕</button>
+  </div>
+
+  <div id="petunjuk" class="ui" hidden></div>
+
+  <!-- Alat kamera: pola dari kode kamera di aplikasi lain (PINTU GURU).
+       Tombol senter dan slider zoom hanya tampil bila kamera mendukung. -->
+  <div id="alat-kamera" hidden>
+    <button id="tombol-ganti-kamera" class="tombol-alat" type="button">🔄 Ganti Kamera</button>
+    <button id="tombol-senter" class="tombol-alat" type="button" hidden>🔦 Senter</button>
+    <div id="zoom-baris" hidden>
+      <span aria-hidden="true">🔎</span>
+      <input id="zoom-jarak" type="range" min="1" max="3" step="0.1" value="1" aria-label="Zoom kamera">
+      <span id="zoom-nilai">1.0x</span>
+    </div>
+  </div>
+
+  <section id="panel" class="ui" hidden aria-live="polite">
+    <div class="panel-kepala">
+      <div>
+        <h2 id="panel-kata"></h2>
+        <p id="panel-arti"></p>
+      </div>
+      <button id="tombol-suara" class="bulat" type="button" aria-label="Dengarkan pengucapan">🔊</button>
+      <button id="tombol-tutup" class="bulat polos" type="button" aria-label="Tutup">✕</button>
+    </div>
+    <ol id="panel-kalimat"></ol>
+    <p id="panel-sumber"></p>
+  </section>
+
+  <nav class="ui bar-bawah">
+    <button id="tombol-daftar" class="tombol-utama" type="button">Daftar Kata</button>
+    <button id="tombol-kuis" class="tombol-utama" type="button">Kuis</button>
+  </nav>
+
+  <div id="modal-daftar" class="ui modal" hidden>
+    <div class="lembar" role="dialog" aria-labelledby="daftar-judul">
+      <div class="lembar-kepala">
+        <h2 id="daftar-judul">Daftar Kata</h2>
+        <button class="bulat polos" type="button" data-tutup="modal-daftar" aria-label="Tutup">✕</button>
+      </div>
+      <p class="bantuan">Ketuk sebuah kata untuk melihat bendanya dalam bentuk 3D dan mendengar pengucapannya.</p>
+      <div id="daftar-kata" class="kata-grid"></div>
+    </div>
+  </div>
+
+  <div id="modal-kuis" class="ui modal" hidden>
+    <div class="lembar" role="dialog" aria-labelledby="kuis-judul">
+      <div class="lembar-kepala">
+        <h2 id="kuis-judul">Kuis</h2>
+        <button id="kuis-tutup" class="bulat polos" type="button" aria-label="Tutup">✕</button>
+      </div>
+
+      <div id="kuis-identitas">
+        <p id="kuis-deskripsi" class="bantuan"></p>
+        <label>Nama
+          <input id="kuis-nama" maxlength="60" autocomplete="off" placeholder="Nama lengkap">
+        </label>
+        <label>Kelas
+          <input id="kuis-kelas" maxlength="30" autocomplete="off" placeholder="Contoh: 7A">
+        </label>
+        <button id="kuis-mulai" class="utama" type="button">Mulai Kuis</button>
+      </div>
+
+      <div id="kuis-soal" hidden>
+        <p id="kuis-progres" class="bantuan"></p>
+        <p id="kuis-topik"></p>
+        <h3 id="kuis-pertanyaan"></h3>
+        <div id="kuis-opsi"></div>
+        <p id="kuis-kesalahan" hidden></p>
+        <div class="baris-tombol">
+          <button id="kuis-sebelumnya" class="polos" type="button">Sebelumnya</button>
+          <button id="kuis-berikutnya" class="utama" type="button">Berikutnya</button>
+          <button id="kuis-kumpulkan" class="utama" type="button" hidden>Kumpulkan</button>
+        </div>
+      </div>
+
+      <div id="kuis-hasil" hidden></div>
+    </div>
+  </div>
+
+  <!-- Panel galat kamera: pesan + langkah penanganan (pola dari kode kamera di aplikasi lain) -->
+  <div id="kamera-gagal" hidden role="alertdialog" aria-labelledby="kg-judul">
+    <div class="kg-kotak">
+      <h2 id="kg-judul"></h2>
+      <p id="kg-pesan"></p>
+      <ol id="kg-tips"></ol>
+      <div class="kg-baris">
+        <button id="kg-coba" class="tombol-utama" type="button">Coba Lagi</button>
+        <button id="kg-lewati" class="tombol-polos" type="button">Lanjut tanpa kamera</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="ui" hidden></div>
+
+  <script>
+  (function () {
+    'use strict';
+
+    /* ======================================================================
+       1. PENGATURAN - cukup ubah bagian ini
+       ====================================================================== */
+
+    const PENGATURAN = {
+      // Tempel di sini URL "Aplikasi web" dari Google Apps Script, contoh:
+      //   'https://script.google.com/macros/s/AbCdEfGh123456/exec'
+      // Biarkan kosong ('') untuk mencoba dengan data contoh (mode demo).
+      // Untuk uji coba cepat, URL juga bisa dikirim lewat alamat halaman:
+      //   index.html?gas=URL_WEB_APP
+      GAS_URL: 'https://script.google.com/macros/s/AKfycbzuuNJKk_ADZTfO-A-_-bpZdbczqjBE2r0OXEziyEtz6KyREuo_Pow31Mi6HcfpujgQ/exec',
+
+      // Seberapa luas area ketuk di sekitar benda, dalam meter.
+      // Lebar kartu marker dihitung 1 meter, jadi 0.4 berarti 40% lebar kartu.
+      RADIUS_KETUK: 0.4,
+
+      // Posisi benda saat dibuka dari Daftar Kata (meter, dihitung dari kamera).
+      POSISI_PANGGUNG: { x: 0, y: -0.12, z: -2 }
+    };
+
+    // Jenis marker barcode dibaca dari atribut arjs pada <a-scene> di atas,
+    // supaya hanya ada satu tempat yang perlu diubah.
+    let JENIS_MARKER = '3x3_PARITY65';
+
+    const JUMLAH_SOAL_CONTOH = 5;
+    const WARNA_BAWAAN = '#e67e22';
+
+    /* ======================================================================
+       1a. KAMERA - pola kode kamera dari aplikasi lain milik pengguna
+       ------------------------------------------------------------------
+       AR.js menyalakan kamera sendiri, tetapi permintaannya sederhana
+       (sekitar 640x480, tanpa fokus otomatis). Seperti pada kode kamera
+       yang dibuat di aplikasi lain (PINTU GURU), permintaan kamera itu
+       dialihkan agar memakai pengaturan berikut:
+         - kamera belakang (environment), resolusi ideal 1920x1080,
+         - fokus otomatis menerus (focusMode: continuous) agar kartu tajam,
+         - zoom bila kamera mendukung (membantu memindai dari jarak jauh),
+       ditambah alat dan perilaku yang sama:
+         - tombol senter dan slider zoom (tampil bila kamera mendukung),
+         - ganti kamera belakang/depan,
+         - mulai ulang otomatis saat jalur kamera terputus,
+         - layar dijaga tetap menyala selama memakai AR (Wake Lock),
+         - batas tunggu 8 detik dan pesan galat Indonesia + tombol Coba Lagi.
+       ====================================================================== */
+
+    const KAMERA = (function () {
+      const BATAS_TUNGGU_MS = 8000;   // sama seperti kode asli: 8 detik
+      const asli = (navigator.mediaDevices && navigator.mediaDevices.getUserMedia)
+        ? navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+        : null;
+      let menghadap = 'environment';  // kamera belakang untuk memindai kartu
+      let arus = null;                // MediaStream yang sedang dipakai
+      let senterNyala = false;
+      let jalurSenter = null;
+      let jalurZoom = null;
+      let kunciLayar = null;          // Wake Lock
+      let waktuTunggu = null;
+      let jalurAktif = null;          // jalur video yang memasang pendengar 'ended'
+      let sedangGanti = false;        // true saat ganti kamera / mulai ulang berlangsung
+
+      function buatGalat(nama, pesan) {
+        const galat = new Error(pesan);
+        galat.name = nama;
+        return galat;
+      }
+
+      /** Susunan permintaan kamera, persis seperti di kode asli. */
+      function sifatKamera(menghadapKamera) {
+        return {
+          video: {
+            facingMode: menghadapKamera === 'environment' ? { ideal: 'environment' } : 'user',
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
+            advanced: [{ focusMode: 'continuous' }, { zoom: 1 }]
+          }
+        };
+      }
+
+      /** Minta kamera dengan pengaturan di atas, ditambah batas tunggu 8 detik. */
+      function minta(menghadapKamera) {
+        if (!asli) {
+          return Promise.reject(buatGalat('NotSupportedError', 'Browser tidak mendukung kamera. Gunakan Chrome/Edge terbaru.'));
+        }
+        return new Promise(function (selesai, gagal) {
+          let selesaiSudah = false;
+          if (waktuTunggu) { clearTimeout(waktuTunggu); }
+          waktuTunggu = setTimeout(function () {
+            if (selesaiSudah) { return; }
+            selesaiSudah = true;
+            gagal(buatGalat('TimeoutError', 'Kamera tidak merespons.'));
+          }, BATAS_TUNGGU_MS);
+          asli(sifatKamera(menghadapKamera)).then(function (arusBaru) {
+            if (selesaiSudah) { arusBaru.getTracks().forEach(function (t) { t.stop(); }); return; }
+            selesaiSudah = true;
+            clearTimeout(waktuTunggu);
+            selesai(arusBaru);
+          }, function (galat) {
+            if (selesaiSudah) { return; }
+            selesaiSudah = true;
+            clearTimeout(waktuTunggu);
+            gagal(galat);
+          });
+        });
+      }
+
+      // Alihkan permintaan kamera dari AR.js ke minta() di atas. Permintaan lain
+      // (misalnya yang memakai mikrofon) diteruskan tanpa diubah.
+      if (navigator.mediaDevices) {
+        navigator.mediaDevices.getUserMedia = function (sifat) {
+          if (!sifat || !sifat.video || sifat.audio) {
+            return asli ? asli(sifat) : Promise.reject(buatGalat('NotSupportedError', 'Browser tidak mendukung kamera.'));
+          }
+          return minta(menghadap).catch(function (galat) {
+            // Peristiwa camera-error dari AR.js tidak membawa isi galat, jadi
+            // pesan terinci ditampilkan langsung dari sini.
+            saatKameraGagal(galat);
+            throw galat;
+          });
+        };
+      }
+
+      /** Pasang alat kamera (senter/zoom) pada stream yang baru aktif. */
+      function pasangStream(arusBaru) {
+        arus = arusBaru || arus;
+        senterNyala = false;
+        jalurSenter = null;
+        jalurZoom = null;
+        const tombolSenter = document.getElementById('tombol-senter');
+        const barisZoom = document.getElementById('zoom-baris');
+        if (tombolSenter) {
+          tombolSenter.hidden = true;
+          tombolSenter.classList.remove('nyala');
+          tombolSenter.textContent = '🔦 Senter';
+        }
+        if (barisZoom) { barisZoom.hidden = true; }
+        jalurAktif = null;
+        const jalur = arus && arus.getVideoTracks ? arus.getVideoTracks()[0] : null;
+        if (!jalur) { return; }
+        const kaps = jalur.getCapabilities ? jalur.getCapabilities() : {};
+        if (kaps.torch && tombolSenter) {
+          jalurSenter = jalur;
+          tombolSenter.hidden = false;
+        }
+        if (kaps.zoom && typeof kaps.zoom.min === 'number' && typeof kaps.zoom.max === 'number') {
+          jalurZoom = jalur;
+          const jarak = document.getElementById('zoom-jarak');
+          if (jarak) {
+            jarak.min = kaps.zoom.min;
+            jarak.max = kaps.zoom.max;
+            jarak.step = kaps.zoom.step || 0.1;
+            jarak.value = 1;
+            zoomTanda(1);
+            barisZoom.hidden = false;
+          }
+        }
+        // Jalur kamera mati (dipakai aplikasi lain / crash) -> mulai ulang otomatis.
+        jalur.addEventListener('ended', mulaiUlang);
+        jalurAktif = jalur;
+        mintaKunciLayar();
+      }
+
+      /** Kamera terputus -> minta kamera baru dengan pengaturan yang sama. */
+      function mulaiUlang() {
+        if (sedangGanti) { return; }
+        sedangGanti = true;
+        jalurSenter = null;
+        jalurZoom = null;
+        senterNyala = false;
+        tampilkanPetunjuk('Kamera terputus — memulai ulang…', 6000);
+        setTimeout(function () {
+          minta(menghadap).then(function (arusBaru) {
+            const video = document.getElementById('arjs-video');
+            arus = arusBaru;
+            if (video) {
+              video.srcObject = arusBaru;
+              const putar = video.play();
+              if (putar && putar.catch) { putar.catch(function () {}); }
+              window.dispatchEvent(new Event('resize'));  // AR.js menata ulang ukuran video
+            }
+            pasangStream(arusBaru);
+            sedangGanti = false;
+          }).catch(function (galat) {
+            sedangGanti = false;
+            saatKameraGagal(galat);
+          });
+        }, 400);
+      }
+
+      /** Ganti kamera belakang <-> depan (seperti tombol Ganti Kamera di kode asli). */
+      function ganti() {
+        if (sedangGanti) { return; }
+        sedangGanti = true;
+        const semula = menghadap;
+        menghadap = menghadap === 'environment' ? 'user' : 'environment';
+        minta(menghadap).then(function (arusBaru) {
+          // Lepas pendengar 'ended' jalur lama supaya pemberhentiannya tidak
+          // dianggap sebagai kamera yang mati (menghindari mulai ulang berulang).
+          if (jalurAktif && jalurAktif.removeEventListener) {
+            jalurAktif.removeEventListener('ended', mulaiUlang);
+          }
+          if (arus) { arus.getTracks().forEach(function (t) { t.stop(); }); }
+          arus = arusBaru;
+          const video = document.getElementById('arjs-video');
+          if (video) {
+            video.srcObject = arusBaru;
+            const putar = video.play();
+            if (putar && putar.catch) { putar.catch(function () {}); }
+            window.dispatchEvent(new Event('resize'));
+          }
+          pasangStream(arusBaru);
+          sedangGanti = false;
+          tampilkanToast(menghadap === 'environment' ? 'Kamera belakang aktif.' : 'Kamera depan aktif.');
+        }).catch(function (galat) {
+          sedangGanti = false;
+          menghadap = semula;   // gagal -> kembalikan pilihan semula
+          saatKameraGagal(galat);
+        });
+      }
+
+      /** Nyalakan/matikan senter (tombol Senter di kode asli). */
+      function senterToggle() {
+        if (!jalurSenter) { return; }
+        senterNyala = !senterNyala;
+        jalurSenter.applyConstraints({ advanced: [{ torch: senterNyala }] }).then(function () {
+          const tombol = document.getElementById('tombol-senter');
+          if (tombol) {
+            tombol.textContent = senterNyala ? '🔦 Senter ON' : '🔦 Senter';
+            tombol.classList.toggle('nyala', senterNyala);
+          }
+        }).catch(function () { senterNyala = !senterNyala; });
+      }
+
+      function zoomTanda(nilai) {
+        const tanda = document.getElementById('zoom-nilai');
+        if (tanda) { tanda.textContent = Number(nilai).toFixed(1) + 'x'; }
+      }
+
+      /** Geser zoom kamera (slider Zoom di kode asli). */
+      function zoomAtur(nilai) {
+        zoomTanda(nilai);
+        if (jalurZoom) {
+          try { jalurZoom.applyConstraints({ advanced: [{ zoom: Number(nilai) }] }); } catch (e) {}
+        }
+      }
+
+      /** Jaga layar tetap menyala selama memakai AR (bila perangkat mendukung). */
+      function mintaKunciLayar() {
+        try {
+          if (!('wakeLock' in navigator) || kunciLayar) { return; }
+          navigator.wakeLock.request('screen').then(function (kunci) {
+            kunciLayar = kunci;
+            kunci.addEventListener('release', function () { kunciLayar = null; });
+          }).catch(function () {});
+        } catch (e) {}
+      }
+      document.addEventListener('visibilitychange', function () {
+        if (document.visibilityState === 'visible') { mintaKunciLayar(); }
+      });
+      window.addEventListener('beforeunload', function () {
+        try { if (kunciLayar) { kunciLayar.release(); kunciLayar = null; } } catch (e) {}
+      });
+
+      return {
+        pasang: pasangStream,
+        ganti: ganti,
+        senter: senterToggle,
+        zoom: zoomAtur,
+        arus: function () { return arus; }
+      };
+    })();
+
+    /* ======================================================================
+       2. DATA CONTOH (dipakai saat GAS_URL kosong atau server tidak terjangkau)
+       Isinya sama persis dengan data contoh di Code.gs.
+       ====================================================================== */
+
+    const KOLOM_KATA = ['id', 'marker', 'kata', 'arti', 'kalimat', 'bentuk', 'warna', 'suara', 'model', 'skala'];
+    const KOLOM_KUIS = ['id', 'topik', 'pertanyaan', 'a', 'b', 'c', 'd', 'jawaban'];
+
+    /* DATA_CONTOH:MULAI */
+    const DATA_CONTOH_KATA = [
+      ['book', 0, 'book', 'buku', 'This is a book.|The book is on the table.|I read a book every day.', 'buku', '#2980b9', '', '', 1],
+      ['table', 1, 'table', 'meja', 'This is a table.|The table has four legs.|There are two books on the table.', 'meja', '#8d5524', '', '', 1],
+      ['chair', 2, 'chair', 'kursi', 'This is a chair.|The chair is next to the table.|Dewi sits on the chair.', 'kursi', '#c0392b', '', '', 1],
+      ['clock', 3, 'clock', 'jam', 'This is a clock.|The clock is on the wall.|It shows the time.', 'jam', '#f1c40f', '', '', 1],
+      ['pencil', 4, 'pencil', 'pensil', 'This is a pencil.|The pencil is long and thin.|I write with a pencil.', 'pensil', '#e67e22', '', '', 1],
+      ['ball', 5, 'ball', 'bola', 'This is a ball.|The ball is round.|We play football with a ball.', 'bola', '#27ae60', '', '', 1],
+      ['cup', 6, 'cup', 'gelas', 'This is a cup.|The cup is on the table.|Father drinks tea from a cup.', 'cangkir', '#ecf0f1', '', '', 1],
+      ['television', 7, 'television', 'televisi', 'This is a television.|The television is in the living room.|We watch the news on television.', 'televisi', '#2c3e50', '', '', 1],
+      ['lamp', 8, 'lamp', 'lampu', 'This is a lamp.|The lamp gives us light.|Please turn off the lamp.', 'lampu', '#f39c12', '', '', 1],
+      ['door', 9, 'door', 'pintu', 'This is a door.|The door is brown.|Please close the door.', 'pintu', '#795548', '', '', 1]
+    ];
+
+    const DATA_CONTOH_KUIS = [
+      ['q01', 'book', 'We read it in the library. It has many pages. What is it?', 'a book', 'a ball', 'a lamp', 'a cup', 'a'],
+      ['q02', 'chair', 'The students sit on it in the classroom. What is it?', 'a table', 'a door', 'a chair', 'a clock', 'c'],
+      ['q03', 'clock', 'It has two hands. It shows us the time. What is it?', 'a pencil', 'a television', 'a clock', 'a box', 'c'],
+      ['q04', 'table', 'It has four legs, but it cannot walk. We put our books on it. What is it?', 'a table', 'a lamp', 'a chair', 'a door', 'a'],
+      ['q05', 'pencil', 'It is long and thin. We use it to write. What is it?', 'a pencil', 'a ball', 'a cup', 'a lamp', 'a'],
+      ['q06', 'ball', 'It is round. We can kick it or throw it. What is it?', 'a box', 'a clock', 'a table', 'a ball', 'd'],
+      ['q07', 'cup', 'We drink tea or water from it. What is it?', 'a cup', 'a chair', 'a pencil', 'a door', 'a'],
+      ['q08', 'television', 'We watch films and the news on it. What is it?', 'a lamp', 'a book', 'a television', 'a clock', 'c'],
+      ['q09', 'lamp', 'It gives us light at night. What is it?', 'a door', 'a lamp', 'a ball', 'a cup', 'b'],
+      ['q10', 'door', 'We open and close it to enter or leave a room. What is it?', 'a television', 'a table', 'a pencil', 'a door', 'd'],
+      ['q11', 'book', 'What is the Indonesian meaning of the word "book"?', 'meja', 'kursi', 'pintu', 'buku', 'd'],
+      ['q12', 'table', 'Choose the correct sentence.', 'The book is on table.', 'The book is on the table.', 'Book is on a tables.', 'The book are on the table.', 'b']
+    ];
+    /* DATA_CONTOH:SELESAI */
+
+    /* ======================================================================
+       3. ALAT BANTU KECIL
+       ====================================================================== */
+
+    function $(sel) { return document.querySelector(sel); }
+    function teks(nilai) { return nilai === null || nilai === undefined ? '' : String(nilai).trim(); }
+
+    function acak(daftar) {
+      const hasil = daftar.slice();
+      for (let i = hasil.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const sementara = hasil[i];
+        hasil[i] = hasil[j];
+        hasil[j] = sementara;
+      }
+      return hasil;
+    }
+
+    /** Mengubah satu baris tabel (array) menjadi objek {namaKolom: nilai}. */
+    function keObjek(baris, kolom) {
+      const objek = {};
+      kolom.forEach(function (nama, i) { objek[nama] = baris[i]; });
+      return objek;
+    }
+
+    /* ======================================================================
+       4. KEADAAN APLIKASI
+       ====================================================================== */
+
+    const sceneEl = document.querySelector('a-scene');
+    const panggung = $('#panggung');
+    const elemen = {
+      pemuat: $('#pemuat'),
+      status: $('#status'),
+      peringatan: $('#peringatan'),
+      peringatanTeks: $('#peringatan-teks'),
+      peringatanTutup: $('#peringatan-tutup'),
+      petunjuk: $('#petunjuk'),
+      panel: $('#panel'),
+      panelKata: $('#panel-kata'),
+      panelArti: $('#panel-arti'),
+      panelKalimat: $('#panel-kalimat'),
+      panelSumber: $('#panel-sumber'),
+      tombolSuara: $('#tombol-suara'),
+      tombolTutup: $('#tombol-tutup'),
+      daftarKata: $('#daftar-kata'),
+      kuis: {
+        deskripsi: $('#kuis-deskripsi'),
+        identitas: $('#kuis-identitas'),
+        nama: $('#kuis-nama'),
+        kelas: $('#kuis-kelas'),
+        mulai: $('#kuis-mulai'),
+        soal: $('#kuis-soal'),
+        progres: $('#kuis-progres'),
+        topik: $('#kuis-topik'),
+        pertanyaan: $('#kuis-pertanyaan'),
+        opsi: $('#kuis-opsi'),
+        kesalahan: $('#kuis-kesalahan'),
+        sebelumnya: $('#kuis-sebelumnya'),
+        berikutnya: $('#kuis-berikutnya'),
+        kumpulkan: $('#kuis-kumpulkan'),
+        hasil: $('#kuis-hasil'),
+        tutup: $('#kuis-tutup')
+      },
+      toast: $('#toast')
+    };
+
+    let bank = null;            // { kata, kuis, jumlahSoal, ... }
+    let modeDemo = true;        // true = memakai data contoh di atas
+    let marker = [];            // satu catatan untuk setiap kartu marker
+    let infoPanggung = null;    // benda yang sedang tampil tanpa kartu
+    let kuis = { soal: [], indeks: 0, nama: '', kelas: '' };
+    const cacheSuara = {};
+    const cacheModel = {};
+    let audioAktif = null;
+    let kataAktif = null;       // kata yang panelnya sedang terbuka
+
+    /* ======================================================================
+       5. KONEKSI KE GOOGLE APPS SCRIPT (doGet & doPost)
+       ====================================================================== */
+
+    function urlApi(param) {
+      return PENGATURAN.GAS_URL + (PENGATURAN.GAS_URL.indexOf('?') >= 0 ? '&' : '?') + param;
+    }
+
+    /** Permintaan GET. Tanpa header tambahan agar tidak memicu pemeriksaan CORS. */
+    async function mintaApi(param) {
+      const respons = await fetch(urlApi(param), { method: 'GET', cache: 'no-store' });
+      if (!respons.ok) {
+        throw new Error('server menjawab HTTP ' + respons.status);
+      }
+      return cekJawaban(await respons.json());
+    }
+
+    /** Permintaan POST. Isi dikirim sebagai teks biasa (tanpa header Content-Type),
+        karena Apps Script menolak permintaan yang memerlukan preflight CORS. */
+    async function kirimApi(isi) {
+      const respons = await fetch(PENGATURAN.GAS_URL, { method: 'POST', body: JSON.stringify(isi) });
+      if (!respons.ok) {
+        throw new Error('server menjawab HTTP ' + respons.status);
+      }
+      return cekJawaban(await respons.json());
+    }
+
+    function cekJawaban(data) {
+      if (!data || data.ok !== true) {
+        throw new Error(data && data.error ? data.error : 'format jawaban server tidak dikenal');
+      }
+      return data;
+    }
+
+    async function muatData() {
+      const urlDariAlamat = new URLSearchParams(window.location.search).get('gas');
+      if (urlDariAlamat) {
+        PENGATURAN.GAS_URL = urlDariAlamat.trim();
+      }
+
+      if (!PENGATURAN.GAS_URL) {
+        pakaiContoh('Mode demo: PENGATURAN.GAS_URL di index.html masih kosong. Aplikasi memakai data contoh dan skor kuis tidak disimpan.');
+        return;
+      }
+      try {
+        bank = await mintaApi('action=data');
+        modeDemo = false;
+        setChip('Google Sheets', 'hijau');
+      } catch (galat) {
+        pakaiContoh('Tidak bisa terhubung ke Google Apps Script (' + galat.message + '). Aplikasi memakai data contoh dan skor kuis tidak disimpan.');
+        return;
+      }
+      selesaiMemuat();
+    }
+
+    function pakaiContoh(pesan) {
+      bank = bankContoh();
+      modeDemo = true;
+      setChip('Mode demo', 'amber');
+      tampilkanPeringatan(pesan);
+      selesaiMemuat();
+    }
+
+    function selesaiMemuat() {
+      bangunMarker();
+      isiDaftarKata();
+      elemen.kuis.deskripsi.textContent = 'Jawab ' + bank.jumlahSoal + ' soal pilihan acak. ' +
+        (modeDemo ? '(Mode demo: skor tidak disimpan.)' : 'Skormu akan tersimpan di Google Sheets.');
+    }
+
+    /** Data contoh diubah ke bentuk yang sama dengan jawaban server. */
+    function bankContoh() {
+      return {
+        ok: true,
+        sumber: 'data contoh',
+        jumlahSoal: Math.min(JUMLAH_SOAL_CONTOH, DATA_CONTOH_KUIS.length),
+        kata: DATA_CONTOH_KATA.map(function (baris) {
+          const k = keObjek(baris, KOLOM_KATA);
+          return {
+            id: teks(k.id),
+            marker: teks(k.marker) === '' ? null : Number(k.marker),
+            kata: teks(k.kata),
+            arti: teks(k.arti),
+            kalimat: teks(k.kalimat).split('|').map(function (s) { return s.trim(); }).filter(Boolean),
+            bentuk: teks(k.bentuk).toLowerCase(),
+            warna: teks(k.warna),
+            suara: teks(k.suara),
+            model: teks(k.model),
+            skala: Number(k.skala) || 1
+          };
+        }),
+        kuis: DATA_CONTOH_KUIS.map(function (baris) {
+          const k = keObjek(baris, KOLOM_KUIS);
+          return {
+            id: teks(k.id),
+            topik: teks(k.topik),
+            pertanyaan: teks(k.pertanyaan),
+            opsi: [teks(k.a), teks(k.b), teks(k.c), teks(k.d)],
+            jawaban: teks(k.jawaban).toLowerCase()   // hanya ada di mode demo
+          };
+        })
+      };
+    }
+
+    /* ======================================================================
+       6. BENDA 3D BAWAAN (tanpa perlu file model)
+       Setiap fungsi mengembalikan kode A-Frame berukuran sekitar 0.3-0.7 meter,
+       dengan bagian bawah benda tepat di permukaan kartu (y = 0).
+       ====================================================================== */
+
+    function warnaAman(warna) {
+      return /^(#[0-9a-f]{3,8}|[a-z]+)$/i.test(warna) ? warna : WARNA_BAWAAN;
+    }
+
+    function empatKaki(daftar, radius, tinggi, warna) {
+      return daftar.map(function (p) {
+        return '<a-cylinder position="' + p[0] + ' ' + (tinggi / 2) + ' ' + p[1] + '" radius="' + radius +
+          '" height="' + tinggi + '" color="' + warna + '"></a-cylinder>';
+      }).join('');
+    }
+
+    const BENTUK = {
+      kubus: function (w) {
+        return '<a-box position="0 0.15 0" width="0.3" height="0.3" depth="0.3" color="' + w + '"></a-box>';
+      },
+      silinder: function (w) {
+        return '<a-cylinder position="0 0.175 0" radius="0.15" height="0.35" color="' + w + '"></a-cylinder>';
+      },
+      kerucut: function (w) {
+        return '<a-cone position="0 0.2 0" radius-bottom="0.18" radius-top="0" height="0.4" color="' + w + '"></a-cone>';
+      },
+      donat: function (w) {
+        return '<a-torus position="0 0.22 0" radius="0.16" radius-tubular="0.055" rotation="90 0 0" color="' + w + '"></a-torus>';
+      },
+      buku: function (w) {
+        return '<a-box position="0 0.2 0" width="0.3" height="0.4" depth="0.08" color="' + w + '"></a-box>' +
+          '<a-box position="0.014 0.2 0" width="0.276" height="0.376" depth="0.066" color="#fdf6e3"></a-box>';
+      },
+      meja: function (w) {
+        return '<a-box position="0 0.25 0" width="0.5" height="0.04" depth="0.32" color="' + w + '"></a-box>' +
+          empatKaki([[-0.21, 0.13], [0.21, 0.13], [-0.21, -0.13], [0.21, -0.13]], 0.02, 0.23, '#5d4037');
+      },
+      kursi: function (w) {
+        return '<a-box position="0 0.2 0" width="0.3" height="0.04" depth="0.28" color="' + w + '"></a-box>' +
+          '<a-box position="0 0.37 -0.12" width="0.3" height="0.3" depth="0.04" color="' + w + '"></a-box>' +
+          empatKaki([[-0.12, 0.11], [0.12, 0.11], [-0.12, -0.11], [0.12, -0.11]], 0.018, 0.18, '#5d4037');
+      },
+      jam: function (w) {
+        return '<a-box position="0 0.05 0" width="0.1" height="0.1" depth="0.03" color="' + w + '"></a-box>' +
+          '<a-cylinder position="0 0.28 0" radius="0.2" height="0.04" rotation="90 0 0" color="' + w + '"></a-cylinder>' +
+          '<a-cylinder position="0 0.28 0.022" radius="0.165" height="0.004" rotation="90 0 0" color="#ffffff"></a-cylinder>' +
+          '<a-box position="0 0.33 0.027" width="0.02" height="0.1" depth="0.006" color="#212121"></a-box>' +
+          '<a-box position="0.045 0.28 0.027" width="0.09" height="0.02" depth="0.006" color="#212121"></a-box>' +
+          '<a-cylinder position="0 0.28 0.03" radius="0.015" height="0.006" rotation="90 0 0" color="#212121"></a-cylinder>';
+      },
+      pensil: function (w) {
+        return '<a-cylinder position="0 0.025 0" radius="0.025" height="0.42" rotation="0 0 90" color="' + w + '"></a-cylinder>' +
+          '<a-cone position="0.235 0.025 0" radius-bottom="0.025" radius-top="0" height="0.05" rotation="0 0 -90" color="#e0c097"></a-cone>' +
+          '<a-cylinder position="-0.21 0.025 0" radius="0.026" height="0.04" rotation="0 0 90" color="#e74c3c"></a-cylinder>';
+      },
+      bola: function (w) {
+        return '<a-sphere position="0 0.18 0" radius="0.18" segments-width="24" segments-height="18" color="' + w + '"></a-sphere>';
+      },
+      cangkir: function (w) {
+        return '<a-cylinder position="0 0.11 0" radius-bottom="0.1" radius-top="0.12" height="0.22" color="' + w + '"></a-cylinder>' +
+          '<a-cylinder position="0 0.2 0" radius="0.104" height="0.01" color="#6d4c41"></a-cylinder>' +
+          '<a-torus position="0.145 0.12 0" radius="0.06" radius-tubular="0.016" color="' + w + '"></a-torus>';
+      },
+      televisi: function (w) {
+        return '<a-box position="0 0.26 0" width="0.46" height="0.3" depth="0.04" color="' + w + '"></a-box>' +
+          '<a-box position="0 0.26 0.022" width="0.4" height="0.24" depth="0.005" color="#1a237e"></a-box>' +
+          '<a-box position="0 0.07 0" width="0.08" height="0.1" depth="0.04" color="' + w + '"></a-box>' +
+          '<a-box position="0 0.01 0" width="0.3" height="0.02" depth="0.16" color="' + w + '"></a-box>';
+      },
+      lampu: function (w) {
+        return '<a-cone position="0 0.44 0" radius-bottom="0.16" radius-top="0.07" height="0.16" color="' + w + '"></a-cone>' +
+          '<a-cylinder position="0 0.2 0" radius="0.015" height="0.32" color="#7f8c8d"></a-cylinder>' +
+          '<a-cylinder position="0 0.015 0" radius="0.12" height="0.03" color="#7f8c8d"></a-cylinder>';
+      },
+      pintu: function (w) {
+        return '<a-box position="0 0.34 0" width="0.36" height="0.68" depth="0.04" color="' + w + '"></a-box>' +
+          '<a-box position="0 0.44 0.022" width="0.26" height="0.32" depth="0.005" color="#000000" opacity="0.12"></a-box>' +
+          '<a-box position="0 0.16 0.022" width="0.26" height="0.2" depth="0.005" color="#000000" opacity="0.12"></a-box>' +
+          '<a-sphere position="0.12 0.34 0.03" radius="0.025" color="#f1c40f"></a-sphere>';
+      }
+    };
+
+    /* ======================================================================
+       7. KARTU MARKER & BENDA DI LAYAR
+       ====================================================================== */
+
+    /**
+     * Membuat isi sebuah benda: bentuk 3D, tempat model .glb, dan label nama.
+     * @return {object} catatan yang dipakai aplikasi untuk benda tersebut
+     */
+    function buatAkar(kata) {
+      const akar = document.createElement('a-entity');
+      akar.setAttribute('class', 'akar');
+      akar.setAttribute('rotation', '0 0 0');
+
+      const bentuk = document.createElement('a-entity');
+      bentuk.setAttribute('class', 'bentuk');
+      const pembuat = BENTUK[kata.bentuk] || BENTUK.kubus;
+      bentuk.innerHTML = pembuat(warnaAman(kata.warna));
+      akar.appendChild(bentuk);
+
+      const model = document.createElement('a-entity');
+      model.setAttribute('class', 'model');
+      model.setAttribute('visible', false);
+      akar.appendChild(model);
+
+      const label = document.createElement('a-text');
+      label.setAttribute('class', 'label');
+      label.setAttribute('visible', false);
+      label.setAttribute('value', kata.kata);
+      label.setAttribute('align', 'center');
+      label.setAttribute('color', '#ffffff');
+      label.setAttribute('position', '0 0.85 0');
+      label.setAttribute('scale', '1.6 1.6 1.6');
+      akar.appendChild(label);
+
+      return { kata: kata, el: null, akar: akar, bentuk: bentuk, model: model, label: label, datar: false };
+    }
+
+    /** Membuat satu <a-marker type="barcode"> untuk setiap kata yang punya nomor marker. */
+    function bangunMarker() {
+      marker.forEach(function (info) {
+        if (info.el.parentNode) {
+          info.el.parentNode.removeChild(info.el);
+        }
+      });
+      marker = [];
+
+      bank.kata.forEach(function (kata) {
+        if (kata.marker === null || kata.marker === undefined || kata.marker === '') {
+          return; // kata tanpa marker hanya muncul di Daftar Kata
+        }
+        const el = document.createElement('a-marker');
+        el.setAttribute('type', 'barcode');
+        el.setAttribute('value', Number(kata.marker));
+        el.setAttribute('smooth', true);
+        el.setAttribute('smooth-count', 10);
+        el.setAttribute('smooth-tolerance', 0.01);
+        el.setAttribute('smooth-threshold', 10);
+
+        const info = buatAkar(kata);
+        info.el = el;
+        el.appendChild(info.akar);
+        el.addEventListener('markerFound', function () { saatMarkerDitemukan(info); });
+        el.addEventListener('markerLost', function () { saatMarkerHilang(info); });
+        sceneEl.appendChild(el);
+        marker.push(info);
+      });
+    }
+
+    function saatMarkerDitemukan(info) {
+      if (!kataAktif || kataAktif.id !== info.kata.id) {
+        tampilkanPetunjuk('Ketuk bendanya untuk melihat artinya', 4000);
+      }
+      if (info.kata.model) {
+        pasangModel(info);
+      }
+    }
+
+    function saatMarkerHilang(info) {
+      info.label.setAttribute('visible', false);
+      info.datar = false;
+      info.akar.setAttribute('rotation', '0 0 0');
+    }
+
+    /**
+     * Agar benda selalu tampak berdiri:
+     * - kartu digenggam/berdiri  -> benda menempel di bidang kartu
+     * - kartu tergeletak di meja -> benda diputar 90 derajat agar berdiri ke atas
+     */
+    const vektorBantu = new THREE.Vector3();
+    function perbaruiOrientasi() {
+      marker.forEach(function (info) {
+        if (!info.el.object3D.visible) {
+          return;
+        }
+        vektorBantu.set(0, 0, 1).applyQuaternion(info.el.object3D.quaternion);
+        const condong = Math.abs(vektorBantu.y); // 1 = kartu benar-benar datar
+        if (!info.datar && condong > 0.8) {
+          info.datar = true;
+          info.akar.setAttribute('rotation', '90 0 0');
+        } else if (info.datar && condong < 0.6) {
+          info.datar = false;
+          info.akar.setAttribute('rotation', '0 0 0');
+        }
+      });
+    }
+
+    /** Mencari benda yang ditutup ketukan (x, y = posisi layar dalam piksel). */
+    const posKamera = new THREE.Vector3();
+    const arahKamera = new THREE.Vector3();
+    const titik = new THREE.Vector3();
+    const titikTepi = new THREE.Vector3();
+    function bendaDiKetukan(x, y) {
+      const kamera = sceneEl.camera;
+      const kanvas = sceneEl.canvas;
+      if (!kamera || !kanvas) {
+        return null;
+      }
+      const rect = kanvas.getBoundingClientRect();
+      kamera.getWorldPosition(posKamera);
+      kamera.getWorldDirection(arahKamera);
+
+      // Negatif berarti ketukan jatuh di dalam area benda.
+      function selisih(akar) {
+        akar.object3D.localToWorld(titik.set(0, 0.2, 0)); // kira-kira tengah benda
+        titikTepi.set(titik.x + PENGATURAN.RADIUS_KETUK, titik.y, titik.z);
+        if (titik.clone().sub(posKamera).dot(arahKamera) <= 0) {
+          return 1; // benda di belakang kamera
+        }
+        titik.project(kamera);
+        titikTepi.project(kamera);
+        const px = rect.left + (titik.x + 1) / 2 * rect.width;
+        const py = rect.top + (1 - titik.y) / 2 * rect.height;
+        const radiusPx = Math.max(56, Math.hypot(
+          rect.left + (titikTepi.x + 1) / 2 * rect.width - px,
+          rect.top + (1 - titikTepi.y) / 2 * rect.height - py));
+        return Math.hypot(x - px, y - py) - radiusPx;
+      }
+
+      let terbaik = null;
+      function pertimbangkan(info) {
+        const nilai = selisih(info.akar);
+        if (nilai < 0 && (!terbaik || nilai < terbaik.nilai)) {
+          terbaik = { info: info, nilai: nilai };
+        }
+      }
+      marker.forEach(function (info) {
+        if (info.el.object3D.visible) {
+          pertimbangkan(info);
+        }
+      });
+      if (infoPanggung && panggung.object3D.visible) {
+        pertimbangkan(infoPanggung);
+      }
+      return terbaik ? terbaik.info : null;
+    }
+
+    let ketukanMulai = null;
+    function pasangKetukan() {
+      window.addEventListener('pointerdown', function (e) {
+        ketukanMulai = e.target.closest && e.target.closest('.ui') ? null : { x: e.clientX, y: e.clientY };
+      });
+      window.addEventListener('pointerup', function (e) {
+        if (!ketukanMulai) {
+          return;
+        }
+        const jarak = Math.hypot(e.clientX - ketukanMulai.x, e.clientY - ketukanMulai.y);
+        ketukanMulai = null;
+        if (jarak > 12) {
+          return; // itu geser, bukan ketuk
+        }
+        const info = bendaDiKetukan(e.clientX, e.clientY);
+        if (info) {
+          bukaKata(info.kata, info);
+        }
+      });
+    }
+
+    /** Menampilkan benda tanpa kartu, misalnya ketika dipilih dari Daftar Kata. */
+    function tampilkanDiPanggung(kata) {
+      if (infoPanggung) {
+        panggung.removeChild(infoPanggung.akar);
+      }
+      infoPanggung = buatAkar(kata);
+      panggung.appendChild(infoPanggung.akar);
+      panggung.setAttribute('position', PENGATURAN.POSISI_PANGGUNG);
+      panggung.setAttribute('visible', true);
+      if (kata.model) {
+        pasangModel(infoPanggung);
+      }
+      bukaKata(kata, infoPanggung);
+    }
+
+    /** Mengambil file model .glb (dari Google Drive lewat Apps Script, atau dari URL) lalu menampilkannya. */
+    async function pasangModel(info) {
+      if (info.modelSudah || info.modelSedang) {
+        return;
+      }
+      info.modelSedang = true;
+      try {
+        const sumber = info.kata.model;
+        let url = cacheModel[sumber];
+        if (!url) {
+          if (/^https?:\/\//i.test(sumber)) {
+            url = sumber;
+          } else {
+            const hasil = await mintaApi('action=model&id=' + encodeURIComponent(sumber));
+            url = dataUrlKeBlobUrl(hasil.url);
+          }
+          cacheModel[sumber] = url;
+        }
+        await new Promise(function (selesai, gagal) {
+          info.model.addEventListener('model-loaded', selesai, { once: true });
+          info.model.addEventListener('model-error', function () {
+            gagal(new Error('file bukan model .glb yang valid'));
+          }, { once: true });
+          info.model.setAttribute('gltf-model', url);
+        });
+        const skala = Number(info.kata.skala) > 0 ? Number(info.kata.skala) : 1;
+        info.model.setAttribute('scale', { x: skala, y: skala, z: skala });
+        info.bentuk.setAttribute('visible', false);
+        info.model.setAttribute('visible', true);
+        info.modelSudah = true;
+      } catch (galat) {
+        info.gagalModel = true;
+        console.warn('Model 3D untuk "' + info.kata.kata + '" tidak bisa dimuat:', galatPesan(galat));
+        if (info.kata.id === (kataAktif && kataAktif.id)) {
+          tampilkanToast('Model 3D tidak bisa dimuat, jadi bendanya ditampilkan sebagai bentuk biasa.');
+        }
+      } finally {
+        info.modelSedang = false;
+      }
+    }
+
+    function dataUrlKeBlobUrl(dataUrl) {
+      const pemisah = dataUrl.indexOf(',');
+      const mime = dataUrl.slice(5, dataUrl.indexOf(';'));
+      const biner = atob(dataUrl.slice(pemisah + 1));
+      const bait = new Uint8Array(biner.length);
+      for (let i = 0; i < biner.length; i++) {
+        bait[i] = biner.charCodeAt(i);
+      }
+      return URL.createObjectURL(new Blob([bait], { type: mime }));
+    }
+
+    function galatPesan(galat) {
+      return galat && galat.message ? galat.message : String(galat);
+    }
+
+    /* ======================================================================
+       8. PANEL KATA & SUARA
+       ====================================================================== */
+
+    function bukaKata(kata, info) {
+      kataAktif = kata;
+      marker.forEach(function (m) { m.label.setAttribute('visible', false); });
+      if (infoPanggung) {
+        infoPanggung.label.setAttribute('visible', false);
+      }
+      if (info) {
+        info.label.setAttribute('visible', true);
+      }
+
+      elemen.panelKata.textContent = kata.kata;
+      elemen.panelArti.textContent = kata.arti;
+      elemen.panelKalimat.innerHTML = '';
+      kata.kalimat.forEach(function (kalimat) {
+        const li = document.createElement('li');
+        li.textContent = kalimat;
+        li.title = 'Ketuk untuk mendengar kalimat ini';
+        li.addEventListener('click', function () {
+          hentikanSuara();
+          if (!ucapkan(kalimat)) {
+            tampilkanToast('Perangkat ini tidak mendukung suara.');
+          }
+        });
+        elemen.panelKalimat.appendChild(li);
+      });
+      elemen.panelSumber.textContent = 'Sumber data: ' + (modeDemo ? 'data contoh (mode demo)' : 'Google Sheets');
+      elemen.panel.hidden = false;
+      elemen.petunjuk.hidden = true;
+      mainkanSuara(kata);
+    }
+
+    function tutupKata() {
+      kataAktif = null;
+      elemen.panel.hidden = true;
+      marker.forEach(function (m) { m.label.setAttribute('visible', false); });
+      if (infoPanggung) {
+        panggung.removeChild(infoPanggung.akar);
+        infoPanggung = null;
+      }
+      panggung.setAttribute('visible', false);
+      hentikanSuara();
+    }
+
+    /** Membunyikan nama benda: file suara dari Drive jika ada, jika tidak suara bawaan perangkat. */
+    async function mainkanSuara(kata) {
+      const tombol = elemen.tombolSuara;
+      tombol.disabled = true;
+      hentikanSuara();
+      try {
+        const suara = kata.suara || '';
+        if (/^https?:\/\//i.test(suara)) {
+          await putarAudio(suara);
+        } else if (suara) {
+          let url = cacheSuara[kata.id];
+          if (!url) {
+            const hasil = await mintaApi('action=suara&id=' + encodeURIComponent(suara));
+            url = cacheSuara[kata.id] = hasil.url;
+          }
+          await putarAudio(url);
+        } else if (!ucapkan(kata.kata)) {
+          tampilkanToast('Perangkat ini tidak mendukung suara.');
+        }
+      } catch (galat) {
+        console.warn('Suara dari Drive gagal dimuat:', galatPesan(galat));
+        tampilkanToast('Suara dari Drive gagal dimuat, memakai suara bawaan perangkat.');
+        ucapkan(kata.kata);
+      } finally {
+        tombol.disabled = false;
+      }
+    }
+
+    function putarAudio(url) {
+      return new Promise(function (selesai, gagal) {
+        const audio = new Audio(url);
+        audioAktif = audio;
+        audio.addEventListener('ended', selesai, { once: true });
+        audio.addEventListener('error', function () { gagal(new Error('audio tidak bisa diputar')); }, { once: true });
+        audio.play().catch(gagal);
+      });
+    }
+
+    /** Mengucapkan teks dengan pengucapan bahasa Inggris bawaan browser. */
+    function ucapkan(kalimat) {
+      if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
+        return false;
+      }
+      const daftarSuara = window.speechSynthesis;
+      const ucapan = new SpeechSynthesisUtterance(kalimat);
+      ucapan.lang = 'en-US';
+      ucapan.rate = 0.9;
+      const inggris = daftarSuara.getVoices().filter(function (v) {
+        return v.lang && v.lang.toLowerCase().replace('_', '-').indexOf('en') === 0;
+      });
+      if (inggris.length) {
+        ucapan.voice = inggris.filter(function (v) { return v.lang === 'en-US'; })[0] || inggris[0];
+      }
+      daftarSuara.speak(ucapan);
+      return true;
+    }
+
+    function hentikanSuara() {
+      if (audioAktif) {
+        audioAktif.pause();
+        audioAktif = null;
+      }
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    }
+
+    /* ======================================================================
+       9. DAFTAR KATA
+       ====================================================================== */
+
+    function isiDaftarKata() {
+      elemen.daftarKata.innerHTML = '';
+      bank.kata.forEach(function (kata) {
+        const tombol = document.createElement('button');
+        tombol.type = 'button';
+        tombol.className = 'kata-item';
+        const nama = document.createElement('b');
+        nama.textContent = kata.kata;
+        const keterangan = document.createElement('span');
+        keterangan.textContent = kata.arti || (kata.marker === null ? '' : 'Kartu ' + kata.marker);
+        tombol.appendChild(nama);
+        tombol.appendChild(keterangan);
+        tombol.addEventListener('click', function () {
+          tutupModal('modal-daftar');
+          tampilkanDiPanggung(kata);
+        });
+        elemen.daftarKata.appendChild(tombol);
+      });
+    }
+
+    function bukaModal(id) {
+      document.getElementById(id).hidden = false;
+    }
+    function tutupModal(id) {
+      document.getElementById(id).hidden = true;
+    }
+
+    /* ======================================================================
+       10. KUIS
+       ====================================================================== */
+
+    function bukaKuis() {
+      kuis = { soal: [], indeks: 0, nama: '', kelas: '' };
+      elemen.kuis.hasil.hidden = true;
+      elemen.kuis.soal.hidden = true;
+      elemen.kuis.identitas.hidden = false;
+      bukaModal('modal-kuis');
+    }
+
+    function mulaiMenjawab() {
+      const nama = teks(elemen.kuis.nama.value);
+      const kelas = teks(elemen.kuis.kelas.value);
+      if (!nama || !kelas) {
+        tampilkanToast('Isi nama dan kelas terlebih dahulu.');
+        return;
+      }
+      kuis.nama = nama;
+      kuis.kelas = kelas;
+      kuis.indeks = 0;
+      kuis.soal = acak(bank.kuis).slice(0, bank.jumlahSoal || JUMLAH_SOAL_CONTOH).map(function (soal) {
+        return Object.assign({}, soal, { pilihan: '', urutan: acak(['a', 'b', 'c', 'd']) });
+      });
+      if (!kuis.soal.length) {
+        tampilkanToast('Belum ada soal di lembar Kuis.');
+        return;
+      }
+      elemen.kuis.identitas.hidden = true;
+      elemen.kuis.soal.hidden = false;
+      tampilkanSoal();
+    }
+
+    function tampilkanSoal() {
+      const soal = kuis.soal[kuis.indeks];
+      const terakhir = kuis.indeks === kuis.soal.length - 1;
+      elemen.kuis.progres.textContent = 'Soal ' + (kuis.indeks + 1) + ' dari ' + kuis.soal.length;
+      elemen.kuis.topik.textContent = soal.topik ? 'Tentang: ' + soal.topik : '';
+      elemen.kuis.pertanyaan.textContent = soal.pertanyaan;
+      elemen.kuis.kesalahan.hidden = true;
+
+      elemen.kuis.opsi.innerHTML = '';
+      soal.urutan.forEach(function (huruf) {
+        const tombol = document.createElement('button');
+        tombol.type = 'button';
+        tombol.className = 'opsi' + (soal.pilihan === huruf ? ' dipilih' : '');
+        tombol.textContent = soal.opsi['abcd'.indexOf(huruf)];
+        tombol.addEventListener('click', function () {
+          soal.pilihan = huruf;
+          tampilkanSoal();
+        });
+        elemen.kuis.opsi.appendChild(tombol);
+      });
+
+      elemen.kuis.sebelumnya.hidden = kuis.indeks === 0;
+      elemen.kuis.berikutnya.hidden = terakhir;
+      elemen.kuis.kumpulkan.hidden = !terakhir;
+    }
+
+    /** Jawaban dikirim ke Apps Script: dinilai di server, lalu skornya disimpan ke Sheets. */
+    async function kumpulkanJawaban() {
+      const tombol = elemen.kuis.kumpulkan;
+      const belumDiisi = kuis.soal.filter(function (s) { return !s.pilihan; }).length;
+      if (belumDiisi > 0 && !window.confirm('Masih ada ' + belumDiisi + ' soal yang belum dijawab. Tetap kumpulkan?')) {
+        return;
+      }
+
+      tombol.disabled = true;
+      tombol.textContent = 'Menyimpan...';
+      const kiriman = {
+        action: 'kirim-kuis',
+        nama: kuis.nama,
+        kelas: kuis.kelas,
+        jawaban: kuis.soal.map(function (s) { return { id: s.id, pilih: s.pilihan || '' }; })
+      };
+
+      let hasil;
+      try {
+        hasil = modeDemo ? nilaiDiBrowser(kiriman) : await kirimApi(kiriman);
+      } catch (galat) {
+        tombol.disabled = false;
+        tombol.textContent = 'Coba lagi';
+        elemen.kuis.kesalahan.textContent = 'Skor belum tersimpan: ' + galatPesan(galat);
+        elemen.kuis.kesalahan.hidden = false;
+        return;
+      }
+      tampilkanHasil(hasil);
+    }
+
+    /** Penilaian di browser hanya untuk mode demo (kunci ada di data contoh). */
+    function nilaiDiBrowser(kiriman) {
+      const kunci = {};
+      bank.kuis.forEach(function (soal) { kunci[soal.id] = soal; });
+      const rincian = kiriman.jawaban.map(function (j) {
+        const soal = kunci[j.id];
+        return {
+          id: soal.id,
+          topik: soal.topik,
+          pertanyaan: soal.pertanyaan,
+          opsi: soal.opsi,
+          pilihan: j.pilih,
+          kunci: soal.jawaban,
+          benar: j.pilih === soal.jawaban
+        };
+      });
+      const skor = rincian.filter(function (r) { return r.benar; }).length;
+      return {
+        ok: true,
+        nama: kiriman.nama,
+        kelas: kiriman.kelas,
+        skor: skor,
+        total: Math.min(JUMLAH_SOAL_CONTOH, bank.kuis.length),
+        persen: Math.round(skor / Math.min(JUMLAH_SOAL_CONTOH, bank.kuis.length) * 100),
+        tersimpan: false,
+        rincian: rincian
+      };
+    }
+
+    function teksOpsi(huruf) {
+      return huruf ? '(' + huruf.toUpperCase() + ') ' : '';
+    }
+
+    function tampilkanHasil(hasil) {
+      const wadah = elemen.kuis.hasil;
+      wadah.innerHTML = '';
+      elemen.kuis.soal.hidden = true;
+      elemen.kuis.identitas.hidden = true;
+
+      function tambah(tag, isi, kelas) {
+        const el = document.createElement(tag);
+        if (isi) { el.textContent = isi; }
+        if (kelas) { el.className = kelas; }
+        wadah.appendChild(el);
+        return el;
+      }
+
+      const pesan = hasil.persen === 100 ? 'Sempurna!' : hasil.persen >= 80 ? 'Hebat!' : hasil.persen >= 60 ? 'Bagus, terus berlatih.' : 'Ayo coba lagi, kamu pasti bisa.';
+      tambah('p', hasil.skor + ' / ' + hasil.total, 'skor-besar');
+      tambah('p', hasil.persen + '% - ' + pesan, 'skor-pesan');
+      tambah('p', hasil.tersimpan ? 'Skor tersimpan di Google Sheets.' : 'Mode demo: skor tidak disimpan.',
+        'skor-simpan' + (hasil.tersimpan ? '' : ' demo'));
+
+      (hasil.rincian || []).forEach(function (r) {
+        const kotak = document.createElement('div');
+        kotak.className = 'ulasan';
+
+        const judul = document.createElement('p');
+        const tanda = document.createElement('span');
+        tanda.className = 'tanda ' + (r.benar ? 'benar' : 'salah');
+        tanda.textContent = r.benar ? 'Benar ' : 'Salah ';
+        judul.appendChild(tanda);
+        judul.appendChild(document.createTextNode(r.pertanyaan));
+        kotak.appendChild(judul);
+
+        const jawaban = document.createElement('p');
+        jawaban.textContent = 'Jawabanmu: ' + (r.pilihan ? teksOpsi(r.pilihan) + r.opsi['abcd'.indexOf(r.pilihan)] : '(tidak dijawab)');
+        kotak.appendChild(jawaban);
+
+        if (!r.benar) {
+          const kunci = document.createElement('p');
+          kunci.textContent = 'Jawaban benar: ' + teksOpsi(r.kunci) + r.opsi['abcd'.indexOf(r.kunci)];
+          kotak.appendChild(kunci);
+        }
+        wadah.appendChild(kotak);
+      });
+
+      const baris = document.createElement('div');
+      baris.className = 'baris-tombol';
+      const ulangi = document.createElement('button');
+      ulangi.type = 'button';
+      ulangi.className = 'polos';
+      ulangi.textContent = 'Ulangi Kuis';
+      ulangi.addEventListener('click', bukaKuis);
+      const selesai = document.createElement('button');
+      selesai.type = 'button';
+      selesai.className = 'utama';
+      selesai.textContent = 'Selesai';
+      selesai.addEventListener('click', function () { tutupModal('modal-kuis'); });
+      baris.appendChild(ulangi);
+      baris.appendChild(selesai);
+      wadah.appendChild(baris);
+
+      wadah.hidden = false;
+    }
+
+    /* ======================================================================
+       11. PESAN DI LAYAR
+       ====================================================================== */
+
+    function setChip(isi, jenis) {
+      elemen.status.textContent = isi;
+      elemen.status.className = 'chip' + (jenis ? ' ' + jenis : '');
+    }
+
+    function tampilkanSementara(el, pesan, lamaMs) {
+      el.textContent = pesan;
+      el.hidden = false;
+      clearTimeout(el._waktu);
+      el._waktu = setTimeout(function () { el.hidden = true; }, lamaMs || 3200);
+    }
+    function tampilkanToast(pesan, lamaMs) { tampilkanSementara(elemen.toast, pesan, lamaMs); }
+    function tampilkanPetunjuk(pesan, lamaMs) { tampilkanSementara(elemen.petunjuk, pesan, lamaMs); }
+
+    function tampilkanPeringatan(pesan) {
+      elemen.peringatanTeks.textContent = pesan;
+      elemen.peringatan.hidden = false;
+    }
+
+    function tutupPemuat(pesanSesudahnya) {
+      elemen.pemuat.hidden = true;
+      if (pesanSesudahnya) {
+        tampilkanPeringatan(pesanSesudahnya);
+      }
+    }
+
+    function saatKameraAktif() {
+      // Kamera aktif: pasang alat kamera (senter/zoom/ganti) dari stream AR.js,
+      // lalu tampilkan petunjuk seperti sebelumnya.
+      const video = document.getElementById('arjs-video');
+      if (video && video.srcObject) { KAMERA.pasang(video.srcObject); }
+      document.getElementById('alat-kamera').hidden = false;
+      sembunyikanGagalKamera();
+      tutupPemuat();
+      tampilkanPetunjuk('Arahkan kamera ke kartu marker', 5000);
+    }
+
+    function sembunyikanGagalKamera() {
+      document.getElementById('kamera-gagal').hidden = true;
+    }
+
+    /** Pesan galat kamera berbahasa Indonesia + langkah penanganan,
+        pola sama dengan pesan galat pada kode kamera di aplikasi lain. */
+    function saatKameraGagal(galat) {
+      const nama = galat && galat.name ? String(galat.name) : '';
+      const pesan = galat && galat.message ? String(galat.message) : '';
+      // AR.js memancarkan camera-error tanpa isi galat. Jika pesan terinci dari
+      // kode kamera sudah tampil, jangan ditimpa oleh pesan generik itu.
+      if (!nama && !document.getElementById('kamera-gagal').hidden) { return; }
+      let judul = 'Kamera tidak bisa diaktifkan';
+      const langkah = [];
+      if (nama === 'NotAllowedError' || nama === 'PermissionDeniedError' || nama === 'SecurityError') {
+        judul = 'Izin kamera ditolak';
+        langkah.push('Ketuk ikon <b>gembok</b> di samping alamat halaman ini.');
+        langkah.push('Buka pengaturan kamera, pilih <b>Izinkan</b>.');
+        langkah.push('Kembali ke halaman ini, lalu ketuk <b>Coba Lagi</b>.');
+      } else if (nama === 'NotFoundError' || nama === 'DevicesNotFoundError') {
+        judul = 'Kamera tidak ditemukan';
+        langkah.push('Pastikan perangkat memiliki kamera.');
+        langkah.push('Tutup aplikasi lain yang memakai kamera, lalu ketuk <b>Coba Lagi</b>.');
+      } else if (nama === 'NotReadableError') {
+        judul = 'Kamera dipakai aplikasi lain';
+        langkah.push('Tutup aplikasi panggilan atau kamera (Zoom, Teams, dan sejenisnya).');
+        langkah.push('Lalu ketuk <b>Coba Lagi</b>.');
+      } else if (nama === 'NotSupportedError') {
+        judul = 'Kamera tidak didukung browser ini';
+        langkah.push('Gunakan Chrome atau Edge versi terbaru melalui alamat HTTPS.');
+      } else if (nama === 'TimeoutError') {
+        judul = pesan || 'Kamera tidak merespons';
+        langkah.push('Ketuk <b>Coba Lagi</b>. Jika muncul pertanyaan izin, pilih <b>Izinkan</b>.');
+      } else if (!window.isSecureContext) {
+        judul = 'Halaman harus dibuka lewat HTTPS';
+        langkah.push('Buka halaman dengan alamat yang diawali <b>https://</b>, bukan sebagai file lokal.');
+      } else {
+        langkah.push('Ketuk <b>Coba Lagi</b>, atau coba browser lain.');
+      }
+      langkah.push('Sementara itu, belajar tetap bisa lewat tombol <b>Daftar Kata</b> (mode 3D).');
+
+      $('#kg-judul').textContent = judul;
+      $('#kg-pesan').textContent = pesan;
+      const daftar = $('#kg-tips');
+      daftar.innerHTML = '';
+      langkah.forEach(function (isi) {
+        const baris = document.createElement('li');
+        baris.innerHTML = isi;   // teks statis milik aplikasi, bukan masukan pengguna
+        daftar.appendChild(baris);
+      });
+      $('#kamera-gagal').hidden = false;
+      tutupPemuat();
+    }
+
+    /* ======================================================================
+       12. MULAI APLIKASI
+       ====================================================================== */
+
+    function pasangPendengar() {
+      elemen.pemuat.querySelector('#pemuat-lewati').addEventListener('click', function () { tutupPemuat(); });
+      elemen.peringatanTutup.addEventListener('click', function () { elemen.peringatan.hidden = true; });
+      elemen.tombolSuara.addEventListener('click', function () { if (kataAktif) { mainkanSuara(kataAktif); } });
+      elemen.tombolTutup.addEventListener('click', tutupKata);
+      $('#tombol-daftar').addEventListener('click', function () { bukaModal('modal-daftar'); });
+      $('#tombol-kuis').addEventListener('click', bukaKuis);
+      elemen.kuis.tutup.addEventListener('click', function () { tutupModal('modal-kuis'); });
+      elemen.kuis.mulai.addEventListener('click', mulaiMenjawab);
+      elemen.kuis.sebelumnya.addEventListener('click', function () {
+        if (kuis.indeks > 0) { kuis.indeks -= 1; tampilkanSoal(); }
+      });
+      elemen.kuis.berikutnya.addEventListener('click', function () {
+        if (kuis.indeks < kuis.soal.length - 1) { kuis.indeks += 1; tampilkanSoal(); }
+      });
+      elemen.kuis.kumpulkan.addEventListener('click', kumpulkanJawaban);
+      [elemen.kuis.nama, elemen.kuis.kelas].forEach(function (input) {
+        input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { mulaiMenjawab(); } });
+      });
+
+      // Menutup jendela melayang: tombol ✕ atau mengetuk area gelap di luarnya.
+      document.querySelectorAll('[data-tutup]').forEach(function (tombol) {
+        tombol.addEventListener('click', function () { tutupModal(tombol.getAttribute('data-tutup')); });
+      });
+      document.querySelectorAll('.modal').forEach(function (modal) {
+        modal.addEventListener('click', function (e) { if (e.target === modal) { tutupModal(modal.id); } });
+      });
+
+      pasangKetukan();
+      // Alat kamera (pola dari kode kamera di aplikasi lain).
+      $('#tombol-ganti-kamera').addEventListener('click', function () { KAMERA.ganti(); });
+      $('#tombol-senter').addEventListener('click', function () { KAMERA.senter(); });
+      $('#zoom-jarak').addEventListener('input', function () { KAMERA.zoom(this.value); });
+      $('#kg-coba').addEventListener('click', function () { location.reload(); });
+      $('#kg-lewati').addEventListener('click', sembunyikanGagalKamera);
+
+      window.addEventListener('camera-init', saatKameraAktif);
+      window.addEventListener('camera-error', function (e) {
+        saatKameraGagal(e.detail && e.detail.error ? e.detail.error : e.error);
+      });
+      // Jika kamera tidak juga aktif (misalnya pertanyaan izin diabaikan), jangan biarkan layar tertutup.
+      setTimeout(function () {
+        if (!elemen.pemuat.hidden && document.getElementById('kamera-gagal').hidden) {
+          tutupPemuat('Kamera belum aktif. Kamu tetap bisa memakai Daftar Kata (mode 3D).');
+        }
+      }, 15000);
+    }
+
+    function ulangi() {
+      perbaruiOrientasi();
+      window.requestAnimationFrame(ulangi);
+    }
+
+    function mulai() {
+      if (typeof AFRAME === 'undefined' || typeof THREE === 'undefined') {
+        elemen.pemuat.querySelector('#pemuat-pesan').textContent =
+          'Pustaka AR (A-Frame/AR.js) gagal dimuat. Periksa koneksi internet, lalu muat ulang halaman.';
+        return;
+      }
+      JENIS_MARKER = (sceneEl.getAttribute('arjs') || {}).matrixCodeType || JENIS_MARKER;
+      pasangPendengar();
+      ulangi();
+      muatData();
+    }
+
+    mulai();
+  })();
+  </script>
+</body>
+</html>
